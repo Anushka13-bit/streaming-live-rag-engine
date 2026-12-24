@@ -39,9 +39,15 @@ class SparseIndex:
         self.bm25 = BM25Okapi(corpus_tokens)
         return self
 
-    def search(self, query: str, top_k: int = 5) -> list[tuple[Chunk, float]]:
+    def search(
+        self, query: str, top_k: int = 5, allowed: set[str] | None = None
+    ) -> list[tuple[Chunk, float]]:
         if self.bm25 is None:
             raise RuntimeError("SparseIndex not loaded — call .load() first")
         scores = self.bm25.get_scores(_tokenize(query))
-        ranked = sorted(range(len(scores)), key=lambda i: -scores[i])[:top_k]
-        return [(self.chunks[i], float(scores[i])) for i in ranked]
+        ranked = [
+            i
+            for i in sorted(range(len(scores)), key=lambda i: -scores[i])
+            if allowed is None or self.chunks[i].doc_id in allowed
+        ]
+        return [(self.chunks[i], float(scores[i])) for i in ranked[:top_k]]

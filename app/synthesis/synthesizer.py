@@ -100,12 +100,11 @@ async def synthesize_refinement(
     session: SessionState,
     new_utterance_text: str,
     affected_keywords: list[str],
-    new_evidence: list[EvidenceChunk],
+    evidence: list[EvidenceChunk],
 ) -> tuple[AnswerVersion, int]:
     prior = session.latest_answer
     assert prior is not None
 
-    all_evidence = list(session.evidence_pool.values())
     system_prompt = BASE_SYSTEM_PROMPT + (
         "\nYou are REVISING a prior answer with a new constraint from the "
         "user. Preserve every sentence of the prior answer that the new "
@@ -117,9 +116,9 @@ async def synthesize_refinement(
         f"PRIOR ANSWER:\n{prior.text}\n\n"
         f"NEW CONSTRAINT FROM USER:\n{new_utterance_text}\n\n"
         f"EVIDENCE (includes both prior and newly retrieved chunks):\n"
-        f"{_format_evidence(all_evidence)}"
+        f"{_format_evidence(evidence)}"
     )
-    result, tokens = await _chat_with_citation_retry(system_prompt, user_prompt, all_evidence)
+    result, tokens = await _chat_with_citation_retry(system_prompt, user_prompt, evidence)
 
     uncertainty = " ".join(_uncited_notes(result.uncited_sentences)) or None
 

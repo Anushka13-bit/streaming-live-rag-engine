@@ -78,7 +78,9 @@ RUN_LIVE_LLM_TESTS=1 pytest tests/test_e2e_replay.py -v -s   # full pipeline, ~3
 
 Drop markdown files into `corpus/raw/` — each `## Section` heading becomes
 one citable chunk keyed as `[FILENAME §Section]`. Re-run
-`python -m corpus.build_index` to rebuild the dense/sparse indices.
+`python -m corpus.build_index` to rebuild the dense/sparse indices. Give alternatives
+(such as venues) a shared filename prefix, like `VENUE_001` and `VENUE_002`:
+naming one in a question then rules out the others.
 
 ## Repository layout
 

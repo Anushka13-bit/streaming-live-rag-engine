@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import uuid
 
+from app.controller.intent_stability import STOPWORDS
 from app.llm.ollama_client import chat_json
 from app.schemas import SubQuery
 
@@ -56,17 +57,55 @@ def _drop_near_duplicates(candidates: list[str]) -> list[str]:
     return kept
 
 
-async def decompose(utterance_text: str, parent_utterance_id: str) -> list[SubQuery]:
+_QUESTION_WORDS = {
+    "what", "how", "when", "where", "which", "who", "can", "could", "there",
+    "any", "many", "much", "tell", "know", "want", "need", "about", "also",
+}
+
+
+def _topic_stems(text: str, name_words: frozenset[str]) -> set[str]:
+    # Four letters are enough to match "cancelling" with "cancellation".
+    return {
+        w[:4]
+        for w in _tokens(text)
+        if len(w) > 2 and w not in STOPWORDS | _QUESTION_WORDS | name_words
+    }
+
+
+def _drop_invented(
+    candidates: list[str], utterance: str, name_words: frozenset[str]
+) -> list[str]:
+    """Drop sub-queries that share no topic word with what the user said.
+
+    A reworded but valid sub-query can be dropped too ("how many people" vs
+    "capacity"), so the user's own words are searched whenever one is.
+    """
+    asked = _topic_stems(utterance, name_words)
+    kept = [c for c in candidates if _topic_stems(c, name_words) & asked]
+    return kept if len(kept) == len(candidates) else [*kept, utterance]
+
+
+async def decompose(
+    utterance_text: str,
+    parent_utterance_id: str,
+    name_words: frozenset[str] = frozenset(),
+) -> list[SubQuery]:
+    """`name_words` are words of a venue the user named; sharing only those
+    does not make a sub-query relevant."""
     try:
         parsed, _tokens_used = await chat_json(SYSTEM_PROMPT, utterance_text)
         raw = parsed.get("sub_queries") if isinstance(parsed, dict) else None
         if not raw or not isinstance(raw, list):
             raise ValueError("no sub_queries in decomposer output")
-        candidates = [str(x) for x in raw]
+        candidates = _drop_invented([str(x) for x in raw], utterance_text, name_words)
     except Exception:
         candidates = [utterance_text]
 
-    deduped = _drop_near_duplicates(candidates) or [utterance_text]
+    deduped = _drop_near_duplicates(candidates)
+    if len(deduped) < 2:
+        # Nothing to split, so keep the user's words: a rewrite can narrow
+        # them ("capacity" -> "seating capacity" loses the standing figure).
+        deduped = [utterance_text]
 
     return [
         SubQuery(id=f"sq_{uuid.uuid4().hex[:8]}", text=text, parent_utterance_id=parent_utterance_id)

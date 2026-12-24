@@ -26,6 +26,7 @@ class SessionState:
     answer_versions: list[AnswerVersion] = field(default_factory=list)
     evidence_pool: dict[tuple[str, str], EvidenceChunk] = field(default_factory=dict)
     pending_provisional_evidence: list[EvidenceChunk] = field(default_factory=list)
+    named_docs: set[str] = field(default_factory=set)
     sub_query_history: list[SubQuery] = field(default_factory=list)
 
     @property

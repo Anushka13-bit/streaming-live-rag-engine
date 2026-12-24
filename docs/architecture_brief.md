@@ -96,7 +96,10 @@ Pitfall #5 (over-fragmentation) with a lexical Jaccard-overlap filter
 (`_drop_near_duplicates`, threshold 0.6) that merges near-duplicate
 sub-queries before they're dispatched — cheap (no extra embedding call)
 and, per `tests/test_decomposer.py`, effective on the paraphrase cases it's
-meant to catch. On LLM failure or a malformed response, it falls back to
+meant to catch. Sub-queries that share
+no topic word with the utterance are dropped as invented (the utterance itself
+is then searched too, in case a valid paraphrase was dropped), and a
+single-aspect question keeps the user's own words. On LLM failure or a malformed response, it falls back to
 treating the whole utterance as one sub-query rather than dropping the
 turn.
 
@@ -111,6 +114,10 @@ turn.
 - **Sparse** (`sparse_index.py`): `rank_bm25`, rebuilt in memory at
   process start from `chunks.json` (cheap at this size, avoids a second
   persisted artifact to keep in sync with the dense index).
+- **Scope** (`scope.py`): when a turn names a venue, only that venue's
+  documents and shared ones (`POLICY_*`) are searched. Documents with the same
+  id prefix count as alternatives. A refinement keeps the named venue; a new
+  topic clears it.
 - **Fusion** (`fusion.py`): standard Reciprocal Rank Fusion, k=60
   (Cormack et al. 2009), first per sub-query across the two rankers, then
   `merge_across_subqueries` dedups by `(doc_id, section)` across all of a
