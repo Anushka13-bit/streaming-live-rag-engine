@@ -1,4 +1,4 @@
-# PRISM — Streaming Live RAG Engine
+# Streaming Live RAG Engine
 
 An event-driven, streaming Retrieval-Augmented Generation service. It
 processes a live, incrementally-arriving transcript, decides *when* to
