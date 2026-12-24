@@ -43,7 +43,9 @@ class DenseIndex:
         self.matrix = matrix / norms
         return self
 
-    async def search(self, query: str, top_k: int = 5) -> list[tuple[Chunk, float]]:
+    async def search(
+        self, query: str, top_k: int = 5, allowed: set[str] | None = None
+    ) -> list[tuple[Chunk, float]]:
         if self.matrix is None:
             raise RuntimeError("DenseIndex not loaded — call .load() first")
         qvec = np.array(await embed(query), dtype=np.float32)
@@ -52,5 +54,7 @@ class DenseIndex:
             qnorm = 1e-8
         qvec = qvec / qnorm
         scores = self.matrix @ qvec
-        top_idx = np.argsort(-scores)[:top_k]
-        return [(self.chunks[i], float(scores[i])) for i in top_idx]
+        ranked = [
+            i for i in np.argsort(-scores) if allowed is None or self.chunks[i].doc_id in allowed
+        ]
+        return [(self.chunks[i], float(scores[i])) for i in ranked[:top_k]]

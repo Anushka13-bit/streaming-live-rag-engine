@@ -21,13 +21,9 @@ citation is treated as unverified and deleted before the user sees it, so \
 omitting citations makes your answer disappear — always include them.
 - If the evidence does not cover part of the question, say so explicitly \
 (e.g. "The corpus does not specify...") instead of guessing.
+- Quote figures exactly as written. Never calculate new ones.
 - Be concise. Address every sub-question asked.
 - Do not repeat the question back; just answer.
-
-Example of the required style:
-"The Grand Ballroom holds up to 450 guests banquet-style [VENUE_001 \
-§Capacity]. Cancellations within 30 days are non-refundable [VENUE_001 \
-§Cancellation Policy]."
 """
 
 _RETRY_SUFFIX = (
@@ -45,6 +41,10 @@ def _format_evidence(evidence: list[EvidenceChunk]) -> str:
     )
 
 
+def _uncited_notes(sentences: list[str]) -> list[str]:
+    return [f"No citation supports: \"{s[:120]}\"" for s in sentences]
+
+
 def _uncited_gaps(sub_queries: list[SubQuery], evidence: list[EvidenceChunk]) -> list[str]:
     if evidence:
         return []
@@ -54,6 +54,11 @@ def _uncited_gaps(sub_queries: list[SubQuery], evidence: list[EvidenceChunk]) ->
 async def _chat_with_citation_retry(
     system_prompt: str, user_prompt: str, evidence: list[EvidenceChunk]
 ):
+    if evidence:
+        # A real marker, not a sample sentence: small models copy sample facts
+        # and placeholders into the answer.
+        marker = f"[{evidence[0].doc_id} §{evidence[0].section}]"
+        system_prompt += f'\nA correctly cited sentence ends like this: "... {marker}."\n'
     raw_text, tokens = await chat_text(system_prompt, user_prompt)
     result = verify(raw_text, evidence)
     if evidence and not result.citations:
@@ -79,10 +84,7 @@ async def synthesize_new(
     )
     result, tokens = await _chat_with_citation_retry(BASE_SYSTEM_PROMPT, user_prompt, evidence)
 
-    gaps = _uncited_gaps(sub_queries, evidence) + [
-        f"Unverified statement removed or not directly grounded: \"{s[:120]}\""
-        for s in result.uncited_sentences
-    ]
+    gaps = _uncited_gaps(sub_queries, evidence) + _uncited_notes(result.uncited_sentences)
     uncertainty = " ".join(gaps) if gaps else None
 
     version = AnswerVersion(
@@ -98,35 +100,27 @@ async def synthesize_new(
 async def synthesize_refinement(
     session: SessionState,
     new_utterance_text: str,
-    affected_keywords: list[str],
-    new_evidence: list[EvidenceChunk],
+    evidence: list[EvidenceChunk],
 ) -> tuple[AnswerVersion, int]:
     prior = session.latest_answer
     assert prior is not None
 
-    all_evidence = list(session.evidence_pool.values())
     system_prompt = BASE_SYSTEM_PROMPT + (
-        "\nYou are REVISING a prior answer with a new constraint from the "
-        "user. Preserve every sentence of the prior answer that the new "
-        "constraint does not affect, verbatim. Only change sentences "
-        "related to: " + ", ".join(affected_keywords or ["the new constraint"]) + ". "
-        "Return the FULL revised answer text (not just the changed part)."
+        "\nYou are updating a PRIOR ANSWER after a follow-up from the user. "
+        "Return the full updated answer:\n"
+        "- Keep prior sentences the follow-up does not affect, word for word.\n"
+        "- Change or remove prior sentences the follow-up contradicts.\n"
+        "- Add only what the follow-up asks for, in one to three sentences.\n"
+        "- The evidence contains details nobody asked about. Leave them out.\n"
     )
     user_prompt = (
         f"PRIOR ANSWER:\n{prior.text}\n\n"
-        f"NEW CONSTRAINT FROM USER:\n{new_utterance_text}\n\n"
-        f"EVIDENCE (includes both prior and newly retrieved chunks):\n"
-        f"{_format_evidence(all_evidence)}"
+        f"FOLLOW-UP:\n{new_utterance_text}\n\n"
+        f"EVIDENCE:\n{_format_evidence(evidence)}"
     )
-    result, tokens = await _chat_with_citation_retry(system_prompt, user_prompt, all_evidence)
+    result, tokens = await _chat_with_citation_retry(system_prompt, user_prompt, evidence)
 
-    uncertainty = (
-        " ".join(
-            f"Unverified statement removed or not directly grounded: \"{s[:120]}\""
-            for s in result.uncited_sentences
-        )
-        or None
-    )
+    uncertainty = " ".join(_uncited_notes(result.uncited_sentences)) or None
 
     version = AnswerVersion(
         session_id=session.session_id,

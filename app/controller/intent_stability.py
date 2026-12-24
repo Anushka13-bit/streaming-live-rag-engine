@@ -34,6 +34,12 @@ PRESENTATION_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 
+REFORMAT_FILLER_RE = re.compile(
+    r"\b(can|could|would|you|please|just|give|me|into|answer|response|reply|"
+    r"last|previous|one|two|three|few|short|sentences?|words?|paragraphs?)\b",
+    re.IGNORECASE,
+)
+
 STOPWORDS = {
     "the", "a", "an", "to", "of", "for", "my", "our", "is", "are", "and",
     "or", "but", "with", "in", "on", "at", "it", "that", "this", "i",
@@ -67,7 +73,19 @@ def is_utterance_end(text: str, gap_since_last_chunk_s: float | None) -> bool:
 
 
 def is_presentation_only(text: str) -> bool:
-    return bool(PRESENTATION_ONLY_RE.search(text))
+    if not PRESENTATION_ONLY_RE.search(text):
+        return False
+    # "Summarize the catering options at Ironworks Loft" names a new topic;
+    # "shorten the answer to two sentences please" does not.
+    rest = REFORMAT_FILLER_RE.sub(" ", PRESENTATION_ONLY_RE.sub(" ", text))
+    return content_word_count(rest) < 3
+
+
+def is_answerable_after_silence(pending_text: str) -> bool:
+    """True if the speaker stopping here leaves something worth answering."""
+    return content_word_count(pending_text) >= 2 and not has_trailing_incomplete_marker(
+        pending_text
+    )
 
 
 def content_word_count(text: str) -> int:

@@ -84,3 +84,42 @@ def test_sessions_are_isolated():
     c.decide(_chunk("s1", "I'm looking for a venue", 0.0), has_prior_answer=False)
     decision, _ = c.decide(_chunk("s2", "hello", 0.0), has_prior_answer=False)
     assert decision.decision == "wait"
+
+
+def test_end_of_speech_signal_answers_unpunctuated_question():
+    c = RetrievalController()
+    c.decide(_chunk("s1", "what is the capacity of Ironworks Loft", 0.0), has_prior_answer=False)
+    decision, utterance = c.decide(_chunk("s1", "", 0.0), has_prior_answer=False)
+    assert decision.decision == "decompose_retrieve"
+    assert utterance == "what is the capacity of Ironworks Loft"
+    # Nothing is left pending, so a second signal must not answer it again.
+    decision, _ = c.decide(_chunk("s1", "", 0.0), has_prior_answer=False)
+    assert decision.decision == "wait"
+
+
+def test_end_of_speech_signal_ignores_unfinished_or_trivial_text():
+    c = RetrievalController()
+    c.decide(_chunk("s1", "what is the price of the", 0.0), has_prior_answer=False)
+    c.decide(_chunk("s2", "hello", 0.0), has_prior_answer=False)
+    for sid in ("s1", "s2"):
+        decision, _ = c.decide(_chunk(sid, "", 0.0), has_prior_answer=False)
+        assert decision.decision == "wait"
+
+
+def test_summarize_a_new_topic_is_not_suppressed():
+    c = RetrievalController()
+    decision, _ = c.decide(
+        _chunk("s1", "Summarize the catering options at Ironworks Loft.", 0.0),
+        has_prior_answer=True,
+    )
+    assert decision.decision == "decompose_retrieve"
+
+
+def test_reformat_requests_with_extra_words_still_suppress():
+    for text in (
+        "Can you shorten the answer to two sentences please?",
+        "Translate that into Spanish.",
+        "Give me that in bullet points.",
+    ):
+        decision, _ = RetrievalController().decide(_chunk("s1", text, 0.0), has_prior_answer=True)
+        assert decision.decision == "suppress", text

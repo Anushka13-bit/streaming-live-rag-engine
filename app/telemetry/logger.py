@@ -51,6 +51,10 @@ class TelemetryLogger:
     def events_for(self, session_id: str) -> list[TelemetryEvent]:
         return list(self._by_session.get(session_id, []))
 
+    def forget(self, session_id: str) -> None:
+        """Drop the in-memory copy; the JSONL file keeps the full history."""
+        self._by_session.pop(session_id, None)
+
     @contextmanager
     def timed(
         self,

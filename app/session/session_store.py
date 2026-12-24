@@ -10,6 +10,7 @@ process-local dict with a TTL is the simplest thing that satisfies that
 from __future__ import annotations
 
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from app.schemas import AnswerVersion, EvidenceChunk, SubQuery
@@ -25,6 +26,7 @@ class SessionState:
     answer_versions: list[AnswerVersion] = field(default_factory=list)
     evidence_pool: dict[tuple[str, str], EvidenceChunk] = field(default_factory=dict)
     pending_provisional_evidence: list[EvidenceChunk] = field(default_factory=list)
+    named_docs: set[str] = field(default_factory=set)
     sub_query_history: list[SubQuery] = field(default_factory=list)
 
     @property
@@ -46,7 +48,10 @@ class SessionState:
 
 
 class SessionStore:
-    def __init__(self, ttl_s: float = DEFAULT_TTL_S) -> None:
+    def __init__(
+        self, ttl_s: float = DEFAULT_TTL_S, on_expire: Iterable[Callable[[str], None]] = ()
+    ) -> None:
+        self.on_expire = list(on_expire)
         self._sessions: dict[str, SessionState] = {}
         self._ttl_s = ttl_s
 
@@ -59,6 +64,9 @@ class SessionStore:
         state.touch()
         return state
 
+    def get(self, session_id: str) -> SessionState | None:
+        return self._sessions.get(session_id)
+
     def end_session(self, session_id: str) -> None:
         self._sessions.pop(session_id, None)
 
@@ -69,6 +77,8 @@ class SessionStore:
         ]
         for sid in expired:
             self._sessions.pop(sid, None)
+            for callback in self.on_expire:
+                callback(sid)
 
 
 session_store = SessionStore()

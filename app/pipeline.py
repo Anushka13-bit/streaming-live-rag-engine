@@ -13,6 +13,7 @@ from app.controller.retrieval_controller import RetrievalController
 from app.decomposer.multi_intent import decompose
 from app.retrieval.dense_index import DenseIndex
 from app.retrieval.fusion import merge_across_subqueries, reciprocal_rank_fusion
+from app.retrieval.scope import allowed_docs, named_docs, title_words
 from app.retrieval.sparse_index import SparseIndex
 from app.schemas import (
     ControllerDecision,
@@ -35,17 +36,23 @@ class Pipeline:
         self.controller = RetrievalController()
         self.dense = DenseIndex()
         self.sparse = SparseIndex()
+        self.titles: dict[str, str] = {}
         self._loaded = False
 
     def load(self) -> "Pipeline":
         self.dense.load()
         self.sparse.load()
+        self.titles = {c.doc_id: c.doc_title for c in self.dense.chunks}
         self._loaded = True
         return self
 
-    async def _retrieve_subquery(self, query_text: str) -> list[EvidenceChunk]:
-        dense_task = self.dense.search(query_text, top_k=TOP_K_PER_SUBQUERY)
-        sparse_task = asyncio.to_thread(self.sparse.search, query_text, TOP_K_PER_SUBQUERY)
+    async def _retrieve_subquery(
+        self, query_text: str, allowed: set[str] | None = None
+    ) -> list[EvidenceChunk]:
+        dense_task = self.dense.search(query_text, TOP_K_PER_SUBQUERY, allowed)
+        sparse_task = asyncio.to_thread(
+            self.sparse.search, query_text, TOP_K_PER_SUBQUERY, allowed
+        )
         dense_results, sparse_results = await asyncio.gather(dense_task, sparse_task)
         return reciprocal_rank_fusion(dense_results, sparse_results)
 
@@ -127,8 +134,17 @@ class Pipeline:
             metadata={"classification": classification, "affected": affected_keywords},
         )
 
+        named = named_docs(relevant_text, self.titles)
+        if classification == "refinement":
+            named |= session.named_docs  # "what about pricing?" keeps the venue
+        session.named_docs = named
+        allowed = allowed_docs(named, self.titles)
+        name_words = frozenset(w for d in named for w in title_words(self.titles[d]))
+
         with telemetry.timed(chunk.session_id, "decomposer", "decompose", chunk.timestamp_s) as box:
-            sub_queries: list[SubQuery] = await decompose(relevant_text, parent_id)
+            sub_queries: list[SubQuery] = await decompose(
+                relevant_text, parent_id, name_words
+            )
             box["metadata"] = {"sub_query_count": len(sub_queries)}
         session.sub_query_history.extend(sub_queries)
 
@@ -144,15 +160,18 @@ class Pipeline:
 
         with telemetry.timed(chunk.session_id, "retrieval", "decompose_retrieve", chunk.timestamp_s) as box:
             per_subquery_evidence = await asyncio.gather(
-                *(self._retrieve_subquery(sq.text) for sq in sub_queries)
+                *(self._retrieve_subquery(sq.text, allowed) for sq in sub_queries)
             )
             box["metadata"] = {"sub_query_count": len(sub_queries)}
         fused = merge_across_subqueries(list(per_subquery_evidence), top_k=TOP_K_FUSED)
 
         if session.pending_provisional_evidence:
-            fused = merge_across_subqueries(
-                [fused, session.pending_provisional_evidence], top_k=TOP_K_FUSED
-            )
+            early = [
+                e
+                for e in session.pending_provisional_evidence
+                if allowed is None or e.doc_id in allowed
+            ]
+            fused = merge_across_subqueries([fused, early], top_k=TOP_K_FUSED)
             session.pending_provisional_evidence = []
 
         session.add_evidence(fused)
@@ -168,8 +187,14 @@ class Pipeline:
 
         with telemetry.timed(chunk.session_id, "synthesis", "synthesize", chunk.timestamp_s) as box:
             if classification == "refinement" and has_prior_answer:
+                # The prior answer's own sources stay, so its citations survive.
+                evidence = {(e.doc_id, e.section): e for e in fused}
+                for c in session.latest_answer.citations:
+                    key = (c.doc_id, c.section)
+                    if key in session.evidence_pool:
+                        evidence.setdefault(key, session.evidence_pool[key])
                 answer, tokens = await synthesizer.synthesize_refinement(
-                    session, relevant_text, affected_keywords, fused
+                    session, relevant_text, list(evidence.values())
                 )
             else:
                 answer, tokens = await synthesizer.synthesize_new(
@@ -190,3 +215,4 @@ class Pipeline:
 
 
 pipeline = Pipeline()
+session_store.on_expire += [pipeline.controller.reset_session, telemetry.forget]

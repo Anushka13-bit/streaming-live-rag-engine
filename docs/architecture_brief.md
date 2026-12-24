@@ -78,7 +78,11 @@ Decision logic (`app/controller/intent_stability.py`):
   misread as utterance-end.
 - **`suppress`** — the chunk matches a presentation-only lexicon
   (reformat/shorten/repeat/translate/...) *and* the session already has a
-  prior answer (otherwise these words are just part of a real question).
+  prior answer (otherwise these words are just part of a real question), and the rest
+  of the chunk doesn't name a new topic.
+- **End of speech** — after 2.5s with no new chunk, the WebSocket endpoint
+  sends the controller an empty chunk, so a final question without
+  punctuation is still answered.
 
 This is the piece Section 10 of the spec calls out as needing the most
 up-front tuning, since every downstream stage assumes correct triggering —
@@ -92,7 +96,10 @@ Pitfall #5 (over-fragmentation) with a lexical Jaccard-overlap filter
 (`_drop_near_duplicates`, threshold 0.6) that merges near-duplicate
 sub-queries before they're dispatched — cheap (no extra embedding call)
 and, per `tests/test_decomposer.py`, effective on the paraphrase cases it's
-meant to catch. On LLM failure or a malformed response, it falls back to
+meant to catch. Sub-queries that share
+no topic word with the utterance are dropped as invented (the utterance itself
+is then searched too, in case a valid paraphrase was dropped), and a
+single-aspect question keeps the user's own words. On LLM failure or a malformed response, it falls back to
 treating the whole utterance as one sub-query rather than dropping the
 turn.
 
@@ -107,6 +114,10 @@ turn.
 - **Sparse** (`sparse_index.py`): `rank_bm25`, rebuilt in memory at
   process start from `chunks.json` (cheap at this size, avoids a second
   persisted artifact to keep in sync with the dense index).
+- **Scope** (`scope.py`): when a turn names a venue, only that venue's
+  documents and shared ones (`POLICY_*`) are searched. Documents with the same
+  id prefix count as alternatives. A refinement keeps the named venue; a new
+  topic clears it.
 - **Fusion** (`fusion.py`): standard Reciprocal Rank Fusion, k=60
   (Cormack et al. 2009), first per sub-query across the two rankers, then
   `merge_across_subqueries` dedups by `(doc_id, section)` across all of a
@@ -125,6 +136,7 @@ well-ordered evidence on the test fixtures (see benchmark report).
 - **`delta_engine.py`** — one structured-JSON LLM call classifies a new
   turn as `new_topic` or `refinement` against the prior `AnswerVersion`
   (always `new_topic` if there is no prior answer — no LLM call needed).
+  "How does that compare with X?" is always a `refinement`, by rule.
   This is the hardest, most differentiating piece per the spec's own
   prioritization (§10) and was the first thing prototyped and covered by
   `tests/test_delta_engine.py`.
@@ -134,11 +146,10 @@ well-ordered evidence on the test fixtures (see benchmark report).
   single biggest lever found for improving citation compliance on a small
   local model, see §5):
   - `synthesize_new` — fresh question, evidence = this turn's fused chunks.
-  - `synthesize_refinement` — evidence = the session's *entire* retained
-    evidence pool (old + newly retrieved for the delta), instructed to
-    preserve every sentence the new constraint doesn't affect and mutate
-    only the rest. Never re-runs retrieval against the full corpus — only
-    the new constraint text is decomposed and searched.
+  - `synthesize_refinement` — evidence = what this follow-up retrieved plus
+    the sections the prior answer cited. The model keeps unaffected sentences
+    and adds only what was asked. Only the follow-up text is decomposed and
+    searched.
   - `reformat_presentation` — no retrieval at all; reuses the prior
     answer's evidence pool and instructs the model not to add new facts.
 - **`grounding_verifier.py`** — runs on every synthesized answer, before
@@ -186,8 +197,7 @@ changed on refinement/reformat turns for observability.
   citation markers even when instructed, especially in bulleted output.
   The one-shot retry recovers most cases; remaining gaps surface as
   `uncertainty` text rather than an unverified fact slipping through
-  uncited. Swapping `PRISM_CHAT_MODEL=mistral` (bundled in the compose
-  stack) trades latency for somewhat more reliable instruction-following.
+  uncited. Setting `PRISM_CHAT_MODEL=mistral` (run `ollama pull mistral` first) trades latency for somewhat more reliable instruction-following.
 - **Heuristic controller vs. a learned classifier**: the rule-based
   Wait/Provisional/Decompose boundary works well on the fixtures in
   `tests/fixtures/` but hasn't been tuned against a large, varied corpus
