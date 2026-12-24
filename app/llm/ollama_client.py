@@ -17,13 +17,37 @@ OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 CHAT_MODEL = os.environ.get("PRISM_CHAT_MODEL", "llama3.2")
 EMBED_MODEL = os.environ.get("PRISM_EMBED_MODEL", "nomic-embed-text")
 
-_client = httpx.AsyncClient(base_url=OLLAMA_HOST, timeout=60.0)
+LLM_TIMEOUT_S = float(os.environ.get("PRISM_LLM_TIMEOUT_S", "180"))
+
+_client = httpx.AsyncClient(base_url=OLLAMA_HOST, timeout=LLM_TIMEOUT_S)
+
+
+class ModelError(RuntimeError):
+    """The model server failed; the message is safe to show to the user."""
+
+
+async def _post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    model = payload["model"]
+    try:
+        resp = await _client.post(path, json=payload)
+        resp.raise_for_status()
+        return resp.json()
+    except httpx.TimeoutException as e:
+        raise ModelError(
+            f"Model '{model}' took longer than {LLM_TIMEOUT_S:g}s. Use a smaller "
+            "PRISM_CHAT_MODEL or raise PRISM_LLM_TIMEOUT_S."
+        ) from e
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            raise ModelError(f"Model '{model}' is not installed. Run: ollama pull {model}") from e
+        raise ModelError(f"Ollama returned HTTP {e.response.status_code} for '{model}'.") from e
+    except httpx.TransportError as e:
+        raise ModelError("Cannot reach Ollama. Check that it is running.") from e
 
 
 async def embed(text: str) -> list[float]:
-    resp = await _client.post("/api/embeddings", json={"model": EMBED_MODEL, "prompt": text})
-    resp.raise_for_status()
-    return resp.json()["embedding"]
+    data = await _post("/api/embeddings", {"model": EMBED_MODEL, "prompt": text})
+    return data["embedding"]
 
 
 async def embed_batch(texts: list[str]) -> list[list[float]]:
@@ -51,9 +75,7 @@ async def chat_json(
         "stream": False,
         "options": {"temperature": temperature},
     }
-    resp = await _client.post("/api/chat", json=payload)
-    resp.raise_for_status()
-    data = resp.json()
+    data = await _post("/api/chat", payload)
     content = data["message"]["content"]
     token_cost = data.get("eval_count", 0) + data.get("prompt_eval_count", 0)
     try:
@@ -79,9 +101,7 @@ async def chat_text(
         "stream": False,
         "options": {"temperature": temperature},
     }
-    resp = await _client.post("/api/chat", json=payload)
-    resp.raise_for_status()
-    data = resp.json()
+    data = await _post("/api/chat", payload)
     token_cost = data.get("eval_count", 0) + data.get("prompt_eval_count", 0)
     return data["message"]["content"], token_cost
 

@@ -45,6 +45,10 @@ def _format_evidence(evidence: list[EvidenceChunk]) -> str:
     )
 
 
+def _uncited_notes(sentences: list[str]) -> list[str]:
+    return [f"No citation supports: \"{s[:120]}\"" for s in sentences]
+
+
 def _uncited_gaps(sub_queries: list[SubQuery], evidence: list[EvidenceChunk]) -> list[str]:
     if evidence:
         return []
@@ -79,10 +83,7 @@ async def synthesize_new(
     )
     result, tokens = await _chat_with_citation_retry(BASE_SYSTEM_PROMPT, user_prompt, evidence)
 
-    gaps = _uncited_gaps(sub_queries, evidence) + [
-        f"Unverified statement removed or not directly grounded: \"{s[:120]}\""
-        for s in result.uncited_sentences
-    ]
+    gaps = _uncited_gaps(sub_queries, evidence) + _uncited_notes(result.uncited_sentences)
     uncertainty = " ".join(gaps) if gaps else None
 
     version = AnswerVersion(
@@ -120,13 +121,7 @@ async def synthesize_refinement(
     )
     result, tokens = await _chat_with_citation_retry(system_prompt, user_prompt, all_evidence)
 
-    uncertainty = (
-        " ".join(
-            f"Unverified statement removed or not directly grounded: \"{s[:120]}\""
-            for s in result.uncited_sentences
-        )
-        or None
-    )
+    uncertainty = " ".join(_uncited_notes(result.uncited_sentences)) or None
 
     version = AnswerVersion(
         session_id=session.session_id,

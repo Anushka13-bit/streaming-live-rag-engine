@@ -50,6 +50,9 @@ class RetrievalController:
         """Returns (decision, relevant_text) where relevant_text is the
         provisional query span, the full current utterance, or the raw
         chunk text, depending on the decision made.
+
+        A chunk with empty text means "the speaker has stopped": it ends the
+        current utterance if what was said so far is answerable.
         """
         buf = self._buffer(chunk.session_id)
 
@@ -75,7 +78,10 @@ class RetrievalController:
                 chunk.text,
             )
 
-        utterance_end = stab.is_utterance_end(chunk.text, gap)
+        if chunk.text.strip():
+            utterance_end = stab.is_utterance_end(chunk.text, gap)
+        else:
+            utterance_end = stab.is_answerable_after_silence(buf.full_text[buf.utterance_start:])
 
         if utterance_end:
             utterance_text = buf.full_text[buf.utterance_start:].strip()

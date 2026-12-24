@@ -78,7 +78,11 @@ Decision logic (`app/controller/intent_stability.py`):
   misread as utterance-end.
 - **`suppress`** — the chunk matches a presentation-only lexicon
   (reformat/shorten/repeat/translate/...) *and* the session already has a
-  prior answer (otherwise these words are just part of a real question).
+  prior answer (otherwise these words are just part of a real question), and the rest
+  of the chunk doesn't name a new topic.
+- **End of speech** — after 2.5s with no new chunk, the WebSocket endpoint
+  sends the controller an empty chunk, so a final question without
+  punctuation is still answered.
 
 This is the piece Section 10 of the spec calls out as needing the most
 up-front tuning, since every downstream stage assumes correct triggering —
@@ -186,8 +190,7 @@ changed on refinement/reformat turns for observability.
   citation markers even when instructed, especially in bulleted output.
   The one-shot retry recovers most cases; remaining gaps surface as
   `uncertainty` text rather than an unverified fact slipping through
-  uncited. Swapping `PRISM_CHAT_MODEL=mistral` (bundled in the compose
-  stack) trades latency for somewhat more reliable instruction-following.
+  uncited. Setting `PRISM_CHAT_MODEL=mistral` (run `ollama pull mistral` first) trades latency for somewhat more reliable instruction-following.
 - **Heuristic controller vs. a learned classifier**: the rule-based
   Wait/Provisional/Decompose boundary works well on the fixtures in
   `tests/fixtures/` but hasn't been tuned against a large, varied corpus

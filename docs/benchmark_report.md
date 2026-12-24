@@ -34,8 +34,8 @@ Fixture `multi_intent.json`, session `verify2`:
 Retrieval work started **2.8 transcript-seconds before the utterance
 ended**, and the provisional fetch itself completed in 55ms — by the time
 the user finishes speaking, part of the evidence is already sitting in
-`session.pending_provisional_evidence` and gets merged into the final
-fused set instead of being re-fetched. `tests/test_controller.py` covers
+`session.pending_provisional_evidence` and gets merged into the final fused set. The final sub-queries are still
+searched in full, so this widens the evidence rather than cutting latency. `tests/test_controller.py` covers
 the boundary cases (leading-conjunction guard against false triggers on a
 mid-sentence pause, presentation-only phrases *not* suppressing when there
 is no prior answer to reformat, session isolation).
@@ -75,12 +75,11 @@ Citation *coverage* (the ≥85% target) is model-dependent. On the
 pass; the third (cancellation policy) was still delivered as content but
 without a marker, so the verifier correctly flagged it as an explicit
 `uncertainty` note rather than an uncited fact slipping through silently.
-Switching to `mistral` (also in the compose stack, set via
-`PRISM_CHAT_MODEL=mistral`) improved per-sentence citation density but
+Switching to `mistral` (after `ollama pull mistral`, set via `PRISM_CHAT_MODEL=mistral`) improved per-sentence citation density but
 introduced a cross-venue misattribution in one run (citing Ironworks
-Loft's cancellation terms under Grand Meridian without a marker) — caught
-and stripped by the same verifier, again surfaced as `uncertainty` rather
-than a silent error. Net effect: **the hard "zero fabrication" requirement
+Loft's cancellation terms under Grand Meridian without a marker). The
+sentence stayed in the answer, flagged in `uncertainty`: the verifier strips
+invalid citation markers, not uncited sentences. Net effect: **the hard "zero fabrication" requirement
 holds regardless of which local model is used; the "≥85% coverage" target
 is closer to ~65-100% turn-by-turn depending on model and question
 shape**, with gaps always surfaced rather than hidden. A production

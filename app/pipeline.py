@@ -190,3 +190,4 @@ class Pipeline:
 
 
 pipeline = Pipeline()
+session_store.on_expire += [pipeline.controller.reset_session, telemetry.forget]

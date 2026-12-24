@@ -51,6 +51,22 @@ python -m corpus.build_index          # chunk + embed corpus/raw/*.md
 uvicorn app.main:app --reload --port 8899
 ```
 
+### Settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PRISM_CHAT_MODEL` | `llama3.2` | Ollama chat model |
+| `PRISM_EMBED_MODEL` | `nomic-embed-text` | Embedding model; rebuild the index if you change it |
+| `PRISM_LLM_TIMEOUT_S` | `180` | Longest wait for one model call |
+| `PRISM_END_OF_SPEECH_S` | `2.5` | Silence after which an unpunctuated question is answered |
+| `OLLAMA_HOST` | `http://localhost:11434` | Ollama address |
+
+### WebSocket messages
+
+Send `{"session_id", "text", "timestamp_s"}` to `/ws/stream`. An empty `text`
+means "the speaker has stopped". Replies have `type` `decision`, `answer` or
+`error`; the connection stays open after an error.
+
 ## Test
 
 ```bash
