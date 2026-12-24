@@ -8,7 +8,7 @@ import pytest
 
 from app.pipeline import Pipeline
 from app.retrieval.scope import allowed_docs, named_docs
-from app.schemas import AnswerVersion, Citation, SubQuery, TranscriptChunk
+from app.schemas import AnswerVersion, Citation, EvidenceChunk, SubQuery, TranscriptChunk
 from app.session.session_store import session_store
 
 TITLES = {
@@ -46,8 +46,8 @@ async def _ask(pipeline, session_id, text, classification="new_topic"):
     """Runs one turn and returns the evidence handed to the answer model."""
     seen = {}
 
-    async def synthesize(session, question, _queries_or_keywords, evidence):
-        seen["evidence"] = evidence
+    async def synthesize(*args):
+        seen["evidence"] = args[-1]
         return AnswerVersion(session_id=session_id, version=1, text="x"), 0
 
     with (
@@ -92,3 +92,12 @@ async def test_refinement_keeps_evidence_the_prior_answer_cited(pipeline):
     session.latest_answer.citations = [Citation(doc_id=key[0], section=key[1])]
     docs = await _ask(pipeline, "scope3", "Actually just Willowbrook Garden.", "refinement")
     assert {"VENUE_001", "VENUE_002"} <= docs and "VENUE_003" not in docs
+
+
+async def test_refinement_leaves_out_old_evidence_nobody_cited(pipeline):
+    await _ask(pipeline, "scope4", "What is the capacity of the venues?")
+    session_store.get("scope4").add_evidence(
+        [EvidenceChunk(doc_id="OLD_001", section="Unrelated", text="...", fused_score=1.0)]
+    )
+    docs = await _ask(pipeline, "scope4", "Actually, what about pricing?", "refinement")
+    assert docs and "OLD_001" not in docs

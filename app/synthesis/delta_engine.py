@@ -6,18 +6,28 @@ session.
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from app.llm.ollama_client import chat_json
 from app.schemas import AnswerVersion
+
+# "How does that compare with X?" only makes sense next to the prior answer,
+# and small models misclassify it about half the time.
+COMPARES_WITH_PRIOR_RE = re.compile(
+    r"\b(that|this|it|those|these|they) compares?\b|"
+    r"\bcompared? (that|this|it|those|these|them)\b",
+    re.IGNORECASE,
+)
 
 SYSTEM_PROMPT = """You classify a new user turn in an ongoing conversation \
 that already has an answer.
 
 Given the PRIOR ANSWER and the NEW USER TURN, decide:
 - "refinement": the new turn adds/changes a constraint, detail, or \
-correction that affects the existing answer (e.g. "actually it's \
-international", "make the budget lower", "what about the deposit too").
+correction that affects the existing answer, or refers back to it (e.g. \
+"actually it's international", "what about the deposit too", "how does that \
+compare with the other one").
 - "new_topic": the new turn asks about something unrelated to the prior \
 answer.
 
@@ -33,6 +43,8 @@ async def classify_turn(
 ) -> tuple[Literal["refinement", "new_topic"], list[str], int]:
     if prior_answer is None:
         return "new_topic", [], 0
+    if COMPARES_WITH_PRIOR_RE.search(new_utterance_text):
+        return "refinement", [], 0
 
     user_prompt = (
         f"PRIOR ANSWER:\n{prior_answer.text}\n\n"

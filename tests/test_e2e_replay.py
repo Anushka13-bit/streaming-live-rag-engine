@@ -86,6 +86,10 @@ async def test_refinement_updates_answer_without_resetting_session(pipeline: Pip
     assert outputs[0].answer_version == 1
     assert outputs[1].answer_version == 2  # incremented, not restarted
 
+    # A follow-up adds what was asked, not everything known about the venue.
+    added_words = len(outputs[1].answer.split()) - len(outputs[0].answer.split())
+    assert added_words < 120, outputs[1].answer
+
     from app.session.session_store import session_store
 
     session = session_store.get_or_create(session_id)

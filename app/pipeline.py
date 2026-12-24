@@ -188,14 +188,13 @@ class Pipeline:
         with telemetry.timed(chunk.session_id, "synthesis", "synthesize", chunk.timestamp_s) as box:
             if classification == "refinement" and has_prior_answer:
                 # The prior answer's own sources stay, so its citations survive.
-                cited = {(c.doc_id, c.section) for c in session.latest_answer.citations}
-                evidence = [
-                    e
-                    for key, e in session.evidence_pool.items()
-                    if allowed is None or e.doc_id in allowed or key in cited
-                ]
+                evidence = {(e.doc_id, e.section): e for e in fused}
+                for c in session.latest_answer.citations:
+                    key = (c.doc_id, c.section)
+                    if key in session.evidence_pool:
+                        evidence.setdefault(key, session.evidence_pool[key])
                 answer, tokens = await synthesizer.synthesize_refinement(
-                    session, relevant_text, affected_keywords, evidence
+                    session, relevant_text, list(evidence.values())
                 )
             else:
                 answer, tokens = await synthesizer.synthesize_new(

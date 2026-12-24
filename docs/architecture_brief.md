@@ -136,6 +136,7 @@ well-ordered evidence on the test fixtures (see benchmark report).
 - **`delta_engine.py`** — one structured-JSON LLM call classifies a new
   turn as `new_topic` or `refinement` against the prior `AnswerVersion`
   (always `new_topic` if there is no prior answer — no LLM call needed).
+  "How does that compare with X?" is always a `refinement`, by rule.
   This is the hardest, most differentiating piece per the spec's own
   prioritization (§10) and was the first thing prototyped and covered by
   `tests/test_delta_engine.py`.
@@ -145,11 +146,10 @@ well-ordered evidence on the test fixtures (see benchmark report).
   single biggest lever found for improving citation compliance on a small
   local model, see §5):
   - `synthesize_new` — fresh question, evidence = this turn's fused chunks.
-  - `synthesize_refinement` — evidence = the session's *entire* retained
-    evidence pool (old + newly retrieved for the delta), instructed to
-    preserve every sentence the new constraint doesn't affect and mutate
-    only the rest. Never re-runs retrieval against the full corpus — only
-    the new constraint text is decomposed and searched.
+  - `synthesize_refinement` — evidence = what this follow-up retrieved plus
+    the sections the prior answer cited. The model keeps unaffected sentences
+    and adds only what was asked. Only the follow-up text is decomposed and
+    searched.
   - `reformat_presentation` — no retrieval at all; reuses the prior
     answer's evidence pool and instructs the model not to add new facts.
 - **`grounding_verifier.py`** — runs on every synthesized answer, before
